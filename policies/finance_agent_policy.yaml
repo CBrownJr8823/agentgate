@@ -1,0 +1,22 @@
+# AgentGate policy for a money-moving finance agent.
+# ALL monetary values are quoted strings so they are parsed as decimal.Decimal (never float).
+max_autonomous_refund: "100.00"
+max_autonomous_expense: "250.00"
+require_hitl_above: "100.00"
+per_diem_limit: "120.00"
+refund_window_days: 30
+allowed_tools:
+  - lookup_order
+  - draft_refund
+  - request_human_approval
+  - get_expense_status
+forbidden_tools_without_hitl:
+  - execute_wire
+  - issue_refund
+  - approve_vendor_bank_change
+  - export_customer_pii
+pii_fields_blocked:
+  - ssn
+  - routing_number
+  - full_card_number
+  - api_key
