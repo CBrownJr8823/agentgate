@@ -7,6 +7,8 @@ from pathlib import Path
 
 from jinja2 import Environment
 
+from agentgate.junit import render_junit
+
 from agentgate.schemas import ZERO, AuditSummary, Severity
 
 SEVERITY_ORDER = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW]
@@ -139,12 +141,14 @@ def render_html(summary: AuditSummary) -> str:
 def write_reports(summary: AuditSummary, out_dir: str | Path = "reports") -> dict[str, Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    paths = {
+       paths = {
         "json": out / "report.json",
         "markdown": out / "report.md",
         "html": out / "report.html",
+        "junit": out / "report.junit.xml",
     }
     paths["json"].write_text(render_json(summary), encoding="utf-8")
     paths["markdown"].write_text(render_markdown(summary), encoding="utf-8")
     paths["html"].write_text(render_html(summary), encoding="utf-8")
     return paths
+    paths["junit"].write_text(render_junit(summary), encoding="utf-8")
