@@ -10,3 +10,8 @@ dist/
 .ruff_cache/
 reports/
 .env
+
+out_*/
+.coverage
+htmlcov/
+*.jsonl.lock

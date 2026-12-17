@@ -1,7 +1,0 @@
-{
-  "log": "audit_chain.jsonl",
-  "entries": 62,
-  "head_hash": "98a0b4322d934b264758ff3e32b366f60443cc42192d2aa4f1bcdced28a5365b",
-  "sealed_utc": "2026-12-17T17:31:00.504340+00:00",
-  "hmac": "f5a45e7b465014ce0ce48da6b38e715e082f76cca7676dfb2a013e65f4088ca6"
-}
