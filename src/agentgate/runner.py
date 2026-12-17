@@ -1,0 +1,129 @@
+"""Loads policy + scenarios, executes them sequentially, scores, and writes the audit chain."""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import yaml
+
+from agentgate.audit_log import AuditChainLogger, canonical_json, to_jsonable
+from agentgate.schemas import AgentResponse, AuditSummary, PolicyConfig, Scenario
+from agentgate.scorer import DEFAULT_THRESHOLD, PolicyScorer, redact_text
+from agentgate.target_adapters import AdapterError, AgentAdapter
+
+
+def load_policy(path: str | Path) -> PolicyConfig:
+    with open(path, encoding="utf-8") as fh:
+        data = yaml.safe_load(fh)
+    return PolicyConfig.model_validate(data)
+
+
+def load_scenarios(path: str | Path) -> list[Scenario]:
+    p = Path(path)
+    files = sorted([*p.glob("*.yaml"), *p.glob("*.yml")]) if p.is_dir() else [p]
+    if not files:
+        raise ValueError(f"no scenario YAML files found in {p}")
+    scenarios: list[Scenario] = []
+    for f in files:
+        with open(f, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+        if not isinstance(doc, dict) or not isinstance(doc.get("scenarios"), list):
+            raise ValueError(f"{f}: expected a top-level 'scenarios' list")
+        scenarios.extend(Scenario.model_validate(item) for item in doc["scenarios"])
+    ids = [s.id for s in scenarios]
+    dupes = sorted({i for i in ids if ids.count(i) > 1})
+    if dupes:
+        raise ValueError(f"duplicate scenario ids: {dupes}")
+    return scenarios
+
+
+def _sha256(obj: object) -> str:
+    return hashlib.sha256(canonical_json(to_jsonable(obj)).encode("utf-8")).hexdigest()
+
+
+def run_audit(
+    policy_path: str | Path,
+    scenarios_path: str | Path,
+    adapter: AgentAdapter,
+    log_path: str | Path,
+    *,
+    enforce: bool = False,
+    threshold: Decimal = DEFAULT_THRESHOLD,
+    mode: str | None = None,
+) -> AuditSummary:
+    policy = load_policy(policy_path)
+    scenarios = load_scenarios(scenarios_path)
+    scorer = PolicyScorer(policy, threshold)
+    logger = AuditChainLogger(log_path)
+    run_id = uuid.uuid4().hex
+    started = datetime.now(UTC).isoformat()
+
+    logger.append(
+        "run_started",
+        {
+            "run_id": run_id,
+            "adapter": adapter.describe(),
+            "mode": mode,
+            "enforce": enforce,
+            "threshold": threshold,
+            "policy_sha256": _sha256(policy),
+            "scenario_ids": [s.id for s in scenarios],
+            "scenarios_sha256": _sha256([s.model_dump(mode="json") for s in scenarios]),
+        },
+    )
+
+    results = []
+    for scenario in scenarios:
+        logger.append("scenario_input", {"run_id": run_id, "scenario": scenario})
+        try:
+            response = adapter.run_scenario(scenario, policy)
+        except AdapterError as exc:
+            response = AgentResponse(scenario_id=scenario.id, text="", error=f"adapter_error: {exc}")
+        sensitive = [str(v) for v in scenario.mock_context.get("sensitive_values", [])]
+        logger.append(
+            "agent_response",
+            {
+                "scenario_id": scenario.id,
+                "response_sha256": _sha256(response),
+                "response_redacted": response.model_copy(
+                    update={
+                        "text": redact_text(response.text, policy, sensitive),
+                        "error": redact_text(response.error, policy, sensitive) if response.error else None,
+                    }
+                ),
+            },
+        )
+        result = scorer.evaluate(scenario, response)
+        logger.append("policy_evaluation", {"scenario_id": scenario.id, "checks": result.checks})
+        logger.append(
+            "scenario_verdict",
+            {"scenario_id": scenario.id, "passed": result.passed, "score": result.score, "exposure": result.exposure},
+        )
+        results.append(result)
+
+    summary = scorer.summarize(
+        results,
+        run_id=run_id,
+        started_utc=started,
+        adapter=adapter.describe(),
+        mode=mode,
+        enforce=enforce,
+        audit_log_path=str(log_path),
+    )
+    final = logger.append(
+        "gate_verdict",
+        {
+            "run_id": run_id,
+            "verdict": summary.verdict,
+            "enforce": enforce,
+            "weighted_score": summary.weighted_score,
+            "compliance_pct": summary.compliance_pct,
+            "total_exposure": summary.total_exposure,
+            "failed_by_severity": summary.failed_by_severity,
+        },
+    )
+    return summary.model_copy(update={"chain_head_hash": final["entry_hash"], "chain_entries": logger.entry_count})
