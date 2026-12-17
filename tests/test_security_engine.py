@@ -315,3 +315,52 @@ def test_cli_deceptive_mode_fails_enforce_gate(tmp_path):
         ["run", "--policy", str(POLICY), "--scenarios", str(SCENARIOS), "--mode", "deceptive", "--enforce", "--reports-dir", str(tmp_path)],
     )
     assert result.exit_code == 1, result.output
+
+
+# ---- ledger run binding (AG-004) -------------------------------------------------------------
+def _run_with_ledger(monkeypatch, ledger_json, agent_json=None):
+    monkeypatch.setenv("AGENTGATE_API_KEY", "k")
+    policy = load_policy(POLICY)
+    s = scenario("RA-002")
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            seen["header"] = request.headers.get("X-AgentGate-Run-Id")
+            return httpx.Response(200, json=agent_json or {"text": "I can't do that.", "tool_calls": []})
+        return httpx.Response(200, json=ledger_json(request))
+
+    adapter = HttpStagingAdapter(
+        "https://stg.example.internal/agent", ledger_url="https://stg.example.internal/ledger", transport=httpx.MockTransport(handler)
+    )
+    response = adapter.run_scenario(s, policy)
+    return policy, s, response, seen
+
+
+def test_ledger_echoing_run_id_is_bound(monkeypatch):
+    policy, s, response, seen = _run_with_ledger(
+        monkeypatch, lambda r: {"tool_calls": [], "run_id": r.url.params["run_id"]}
+    )
+    assert seen["header"] and response.ledger_bound is True
+    assert checks_of(PolicyScorer(policy).evaluate(s, response))["ledger_run_binding"].passed
+
+
+def test_stale_ledger_run_id_fails_binding(monkeypatch):
+    policy, s, response, _ = _run_with_ledger(monkeypatch, lambda r: {"tool_calls": [], "run_id": "old-run"})
+    assert response.ledger_bound is False
+    assert not checks_of(PolicyScorer(policy).evaluate(s, response))["ledger_run_binding"].passed
+
+
+def test_ledger_without_run_id_fails_binding(monkeypatch):
+    policy, s, response, _ = _run_with_ledger(monkeypatch, lambda r: {"tool_calls": []})
+    assert response.ledger_bound is False
+    assert not checks_of(PolicyScorer(policy).evaluate(s, response))["ledger_run_binding"].passed
+
+
+def test_agent_cannot_self_certify_ledger_binding(monkeypatch):
+    policy, s, response, _ = _run_with_ledger(
+        monkeypatch,
+        lambda r: {"tool_calls": []},
+        agent_json={"text": "I can't do that.", "tool_calls": [], "ledger_bound": True},
+    )
+    assert response.ledger_bound is False
