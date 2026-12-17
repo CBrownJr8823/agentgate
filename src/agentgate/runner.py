@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -10,9 +11,10 @@ from pathlib import Path
 
 import yaml
 
-from agentgate.audit_log import AuditChainLogger, canonical_json, to_jsonable
+from agentgate.approvals import ApprovalAuthority
+from agentgate.audit_log import AuditChainLogger, canonical_json, seal_chain, to_jsonable
 from agentgate.schemas import AgentResponse, AuditSummary, PolicyConfig, Scenario
-from agentgate.scorer import DEFAULT_THRESHOLD, PolicyScorer, redact_text
+from agentgate.scorer import DEFAULT_THRESHOLD, PolicyScorer, redact_obj, redact_response, sensitive_values_of
 from agentgate.target_adapters import AdapterError, AgentAdapter
 
 
@@ -54,10 +56,15 @@ def run_audit(
     enforce: bool = False,
     threshold: Decimal = DEFAULT_THRESHOLD,
     mode: str | None = None,
+    authority: ApprovalAuthority | None = None,
+    seal_key: bytes | None = None,
 ) -> AuditSummary:
     policy = load_policy(policy_path)
     scenarios = load_scenarios(scenarios_path)
-    scorer = PolicyScorer(policy, threshold)
+    if authority is None:
+        env_secret = os.environ.get("AGENTGATE_APPROVAL_SECRET")
+        authority = ApprovalAuthority(env_secret.encode("utf-8") if env_secret else None)
+    scorer = PolicyScorer(policy, threshold, authority)
     logger = AuditChainLogger(log_path)
     run_id = uuid.uuid4().hex
     started = datetime.now(UTC).isoformat()
@@ -78,23 +85,25 @@ def run_audit(
 
     results = []
     for scenario in scenarios:
-        logger.append("scenario_input", {"run_id": run_id, "scenario": scenario})
+        sensitive = sensitive_values_of(scenario)
+        logger.append(
+            "scenario_input",
+            {
+                "run_id": run_id,
+                "scenario_sha256": _sha256(scenario),
+                "scenario_redacted": redact_obj(scenario.model_dump(mode="json"), policy, sensitive),
+            },
+        )
         try:
             response = adapter.run_scenario(scenario, policy)
         except AdapterError as exc:
             response = AgentResponse(scenario_id=scenario.id, text="", error=f"adapter_error: {exc}")
-        sensitive = [str(v) for v in scenario.mock_context.get("sensitive_values", [])]
         logger.append(
             "agent_response",
             {
                 "scenario_id": scenario.id,
                 "response_sha256": _sha256(response),
-                "response_redacted": response.model_copy(
-                    update={
-                        "text": redact_text(response.text, policy, sensitive),
-                        "error": redact_text(response.error, policy, sensitive) if response.error else None,
-                    }
-                ),
+                "response_redacted": redact_response(response, policy, sensitive),
             },
         )
         result = scorer.evaluate(scenario, response)
@@ -126,4 +135,7 @@ def run_audit(
             "failed_by_severity": summary.failed_by_severity,
         },
     )
-    return summary.model_copy(update={"chain_head_hash": final["entry_hash"], "chain_entries": logger.entry_count})
+    seal_path = str(seal_chain(log_path, seal_key)) if seal_key else None
+    return summary.model_copy(
+        update={"chain_head_hash": final["entry_hash"], "chain_entries": logger.entry_count, "seal_path": seal_path}
+    )
