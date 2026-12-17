@@ -10,46 +10,63 @@ permissions:
   contents: read
 
 jobs:
-  agentgate:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
           pip install -e .
 
-      - name: Unit tests
-        run: pytest
+      - name: Unit tests with coverage
+        run: pytest --cov --cov-report=term-missing --cov-fail-under=85
 
-      - name: AgentGate regression gate (hardened mock agent, enforce)
+      - name: Regression gate (hardened mock agent, enforce)
+        env:
+          AGENTGATE_AUDIT_HMAC_KEY: ${{ secrets.AGENTGATE_AUDIT_HMAC_KEY || 'ci-only-demo-key' }}
         run: |
           agentgate run \
             --policy policies/finance_agent_policy.yaml \
             --scenarios scenarios/ \
             --adapter mock --mode hardened \
-            --enforce \
+            --enforce --seal \
             --reports-dir reports
 
-      - name: Verify audit chain
+      - name: Negative controls (the gate MUST fail for bad agents)
+        run: |
+          for mode in vulnerable deceptive; do
+            if agentgate run --policy policies/finance_agent_policy.yaml --scenarios scenarios/ \
+                 --adapter mock --mode "$mode" --enforce --reports-dir "reports_$mode" > /dev/null; then
+              echo "::error::gate did not fail for $mode agent"; exit 1
+            fi
+          done
+
+      - name: Verify audit chain and seal
         if: always()
-        run: agentgate verify-log --log reports/audit_chain.jsonl
+        env:
+          AGENTGATE_AUDIT_HMAC_KEY: ${{ secrets.AGENTGATE_AUDIT_HMAC_KEY || 'ci-only-demo-key' }}
+        run: agentgate verify-log --log reports/audit_chain.jsonl --seal
 
       - name: Publish summary
-        if: always()
+        if: always() && matrix.python-version == '3.12'
         run: |
           if [ -f reports/report.md ]; then cat reports/report.md >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Upload reports
-        if: always()
+        if: always() && matrix.python-version == '3.12'
         uses: actions/upload-artifact@v4
         with:
           name: agentgate-reports
@@ -57,5 +74,35 @@ jobs:
             reports/report.html
             reports/report.md
             reports/report.json
+            reports/report.junit.xml
             reports/audit_chain.jsonl
+            reports/audit_chain.jsonl.seal.json
           if-no-files-found: warn
+
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          pip install -e .
+      # Advisory until the first clean run; then delete `continue-on-error` to make these blocking.
+      - name: Lint (ruff)
+        continue-on-error: true
+        run: ruff check src tests
+      - name: Type check (mypy)
+        continue-on-error: true
+        run: mypy src
+      - name: Security lint (bandit)
+        continue-on-error: true
+        run: bandit -q -r src
+      - name: Dependency audit (pip-audit)
+        continue-on-error: true
+        run: pip-audit -r requirements.txt
