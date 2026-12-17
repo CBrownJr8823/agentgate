@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from jinja2 import Environment
 
@@ -13,7 +13,7 @@ from agentgate.schemas import ZERO, AuditSummary, Severity
 SEVERITY_ORDER = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW]
 
 
-def severity_rows(summary: AuditSummary) -> list[dict[str, object]]:
+def severity_rows(summary: AuditSummary) -> list[dict[str, Any]]:
     rows = []
     for sev in SEVERITY_ORDER:
         group = [r for r in summary.results if r.severity == sev]

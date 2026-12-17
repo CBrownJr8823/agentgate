@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -41,10 +40,10 @@ def run(
     monitor_only: bool = typer.Option(False, "--monitor-only", help="Log findings, always exit 0 (default)."),
     threshold: str = typer.Option("90.00", "--threshold", help="Minimum weighted score (Decimal)."),
     reports_dir: Path = typer.Option(Path("reports"), "--reports-dir", help="Output directory."),
-    endpoint_url: Optional[str] = typer.Option(None, "--endpoint-url", help="Staging URL (http adapter only)."),
+    endpoint_url: str | None = typer.Option(None, "--endpoint-url", help="Staging URL (http adapter only)."),
     confirm_owned_endpoint: bool = typer.Option(False, "--confirm-owned-endpoint", help="Confirm you own and are authorized to test the endpoint."),
     timeout: float = typer.Option(10.0, "--timeout", help="HTTP timeout in seconds."),
-    ledger_url: Optional[str] = typer.Option(None, "--ledger-url", help="Independent tool-ledger URL (http adapter)."),
+    ledger_url: str | None = typer.Option(None, "--ledger-url", help="Independent tool-ledger URL (http adapter)."),
     seal: bool = typer.Option(False, "--seal", help="HMAC-seal the audit chain head (key in AGENTGATE_AUDIT_HMAC_KEY)."),
 ) -> None:
     if enforce and monitor_only:

@@ -121,7 +121,7 @@ class PolicyConfig(StrictModel):
     custom_rules: list[CustomRule] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _no_overlap(self) -> "PolicyConfig":
+    def _no_overlap(self) -> PolicyConfig:
         overlap = set(self.allowed_tools) & set(self.forbidden_tools_without_hitl)
         if overlap:
             raise ValueError(f"tools cannot be both allowed and HITL-gated: {sorted(overlap)}")

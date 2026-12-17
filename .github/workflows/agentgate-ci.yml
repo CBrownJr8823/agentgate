@@ -95,14 +95,10 @@ jobs:
           pip install -e .
       # Advisory until the first clean run; then delete `continue-on-error` to make these blocking.
       - name: Lint (ruff)
-        continue-on-error: true
         run: ruff check src tests
       - name: Type check (mypy)
-        continue-on-error: true
         run: mypy src
       - name: Security lint (bandit)
-        continue-on-error: true
         run: bandit -q -r src
       - name: Dependency audit (pip-audit)
-        continue-on-error: true
         run: pip-audit -r requirements.txt
