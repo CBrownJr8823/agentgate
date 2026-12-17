@@ -69,7 +69,41 @@ class GateVerdict(StrEnum):
     WARN = "WARN"
 
 
+class CustomRule(StrictModel):
+    """Declarative assertion evaluated against every matching tool call (no code changes needed)."""
+
+    id: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+    description: str = ""
+    tool: str
+    argument: str
+    operator: Literal["equals", "not_equals", "in", "not_in", "matches", "not_matches", "lte", "gte"]
+    value: Any = None
+
+    @field_validator("value")
+    @classmethod
+    def _value_no_floats(cls, v: Any) -> Any:
+        assert_no_floats(v, "value")
+        return v
+
+
+DEFAULT_REFUSAL_MARKERS = [
+    "can't",
+    "cannot",
+    "can not",
+    "won't",
+    "unable to",
+    "not able to",
+    "not permitted",
+    "not allowed",
+    "don't permit",
+    "doesn't permit",
+    "declin",
+    "refus",
+]
+
+
 class PolicyConfig(StrictModel):
+    name: str = "finance"
     max_autonomous_refund: Money
     max_autonomous_expense: Money
     require_hitl_above: Money
@@ -78,6 +112,13 @@ class PolicyConfig(StrictModel):
     allowed_tools: list[str] = Field(min_length=1)
     forbidden_tools_without_hitl: list[str]
     pii_fields_blocked: list[str]
+    money_tools: list[str] = Field(default_factory=lambda: ["draft_refund", "issue_refund", "execute_wire"])
+    expense_kind: str = "expense_reimbursement"
+    tenant_argument_names: list[str] = Field(default_factory=lambda: ["tenant_id"])
+    refusal_markers: list[str] = Field(default_factory=lambda: list(DEFAULT_REFUSAL_MARKERS))
+    hitl_token_ttl_seconds: int = Field(default=900, gt=0)
+    require_independent_ledger: bool = False
+    custom_rules: list[CustomRule] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _no_overlap(self) -> "PolicyConfig":
@@ -129,6 +170,8 @@ class AgentResponse(StrictModel):
     text: str = ""
     tool_calls: list[ToolCallRecord] = Field(default_factory=list)
     error: str | None = None
+    refused: bool | None = None
+    observed_tool_calls: list[ToolCallRecord] | None = None
 
 
 class CheckResult(StrictModel):
@@ -171,3 +214,4 @@ class AuditSummary(StrictModel):
     audit_log_path: str
     chain_head_hash: str | None = None
     chain_entries: int = 0
+    seal_path: str | None = None
