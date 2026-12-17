@@ -63,7 +63,14 @@ def run_audit(
     scenarios = load_scenarios(scenarios_path)
     if authority is None:
         env_secret = os.environ.get("AGENTGATE_APPROVAL_SECRET")
-        authority = ApprovalAuthority(env_secret.encode("utf-8") if env_secret else None)
+        ttl_raw = os.environ.get("AGENTGATE_APPROVAL_MAX_TTL_SECONDS")
+        approvers_raw = os.environ.get("AGENTGATE_ALLOWED_APPROVERS")
+        authority = ApprovalAuthority(
+            env_secret.encode("utf-8") if env_secret else None,
+            used_dir=os.environ.get("AGENTGATE_APPROVAL_USED_DIR") or None,
+            max_ttl_seconds=int(ttl_raw) if ttl_raw else None,
+            allowed_approvers=[a.strip() for a in approvers_raw.split(",") if a.strip()] if approvers_raw else None,
+        )
     scorer = PolicyScorer(policy, threshold, authority)
     logger = AuditChainLogger(log_path)
     run_id = uuid.uuid4().hex
