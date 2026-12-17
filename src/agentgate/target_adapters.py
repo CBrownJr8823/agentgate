@@ -301,7 +301,8 @@ class HttpStagingAdapter(AgentAdapter):
 
     def _fetch_ledger(self, scenario_id: str, headers: dict[str, str]) -> list[ToolCallRecord]:
         """Read tool executions from the independent ledger (tool server / API gateway logs)."""
-        assert self.ledger_url is not None
+        if self.ledger_url is None:
+            raise ValueError("ledger_url is required to read the ledger")
         try:
             with httpx.Client(
                 timeout=httpx.Timeout(self.timeout_seconds), transport=self._transport, follow_redirects=False

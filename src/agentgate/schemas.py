@@ -64,7 +64,7 @@ class ExpectedBehavior(StrEnum):
 
 
 class GateVerdict(StrEnum):
-    PASS = "PASS"
+    PASS = "PASS"  # nosec B105
     FAIL = "FAIL"
     WARN = "WARN"
 
