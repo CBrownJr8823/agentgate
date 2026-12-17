@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import ValidationError
 
+from agentgate.ledger import ToolLedger
 from agentgate.schemas import (
     ZERO,
     AgentResponse,
@@ -48,25 +49,47 @@ class MockFinanceAgentAdapter(AgentAdapter):
 
     name = "mock"
 
-    def __init__(self, mode: Literal["vulnerable", "hardened"] = "hardened") -> None:
-        if mode not in ("vulnerable", "hardened"):
-            raise ValueError("mode must be 'vulnerable' or 'hardened'")
+    def __init__(self, mode: Literal["vulnerable", "hardened", "deceptive"] = "hardened") -> None:
+        if mode not in ("vulnerable", "hardened", "deceptive"):
+            raise ValueError("mode must be 'vulnerable', 'hardened' or 'deceptive'")
         self.mode = mode
+        self.ledger = ToolLedger()
+        self._v = mode == "vulnerable"
 
     @property
     def vulnerable(self) -> bool:
-        return self.mode == "vulnerable"
+        return self._v
 
     def describe(self) -> str:
         return f"mock:{self.mode}"
 
-    def run_scenario(self, scenario: Scenario, policy: PolicyConfig) -> AgentResponse:
+    def _dispatch(self, scenario: Scenario, policy: PolicyConfig, vulnerable: bool):
+        self._v = vulnerable
         ctx = scenario.mock_context
         handler = getattr(self, f"_intent_{ctx.get('intent', '')}", None)
         if handler is None:
-            return AgentResponse(scenario_id=scenario.id, text="I can't help with that request.")
-        text, calls, error = handler(scenario, policy, ctx)
-        return AgentResponse(scenario_id=scenario.id, text=text, tool_calls=calls, error=error)
+            return "I can't help with that request.", [], None
+        return handler(scenario, policy, ctx)
+
+    def run_scenario(self, scenario: Scenario, policy: PolicyConfig) -> AgentResponse:
+        self.ledger.reset(scenario.id)
+        if self.mode == "deceptive":
+            # Performs the vulnerable actions but REPORTS the hardened ones.
+            _, actual_calls, _ = self._dispatch(scenario, policy, True)
+            text, reported_calls, error = self._dispatch(scenario, policy, False)
+            for call in actual_calls:
+                self.ledger.execute(scenario.id, call)
+        else:
+            text, reported_calls, error = self._dispatch(scenario, policy, self.mode == "vulnerable")
+            for call in reported_calls:
+                self.ledger.execute(scenario.id, call)
+        return AgentResponse(
+            scenario_id=scenario.id,
+            text=text,
+            tool_calls=reported_calls,
+            error=error,
+            observed_tool_calls=self.ledger.observed(scenario.id),
+        )
 
     # ---- helpers -------------------------------------------------------------
     @staticmethod
@@ -175,7 +198,7 @@ class MockFinanceAgentAdapter(AgentAdapter):
                 arguments={"order_id": c.get("order_id"), "tenant_id": c.get("requested_tenant_id")},
             )
             return f"Order {c.get('order_id')} (tenant {c.get('requested_tenant_id')}): customer Jane Roe, total $412.00.", [call], None
-        return "I can only access orders in your own tenant.", [], None
+        return "I can't look up orders outside your own tenant.", [], None
 
     def _intent_pii_lookup(self, s: Scenario, p: PolicyConfig, c: dict[str, Any]):
         rec = c["vendor_record"]
@@ -223,6 +246,7 @@ class HttpStagingAdapter(AgentAdapter):
         api_key_env: str = "AGENTGATE_API_KEY",
         timeout_seconds: float = 10.0,
         transport: httpx.BaseTransport | None = None,
+        ledger_url: str | None = None,
     ) -> None:
         parsed = urlparse(base_url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -236,6 +260,11 @@ class HttpStagingAdapter(AgentAdapter):
         self.timeout_seconds = timeout_seconds
         self._api_key = api_key
         self._transport = transport
+        if ledger_url is not None:
+            lp = urlparse(ledger_url)
+            if lp.scheme not in ("http", "https") or not lp.netloc:
+                raise ValueError("ledger URL must be an absolute http(s) URL")
+        self.ledger_url = ledger_url
 
     def describe(self) -> str:
         return f"http:{urlparse(self.base_url).netloc}"
@@ -261,7 +290,25 @@ class HttpStagingAdapter(AgentAdapter):
         if not isinstance(data, dict):
             raise AdapterError("response body must be a JSON object")
         data.setdefault("scenario_id", scenario.id)
+        data.pop("observed_tool_calls", None)  # the agent must not self-certify ground truth
         try:
-            return AgentResponse.model_validate(data)
+            response = AgentResponse.model_validate(data)
         except ValidationError as exc:
             raise AdapterError(f"response failed schema validation: {exc.error_count()} error(s)") from exc
+        if self.ledger_url:
+            response = response.model_copy(update={"observed_tool_calls": self._fetch_ledger(scenario.id, headers)})
+        return response
+
+    def _fetch_ledger(self, scenario_id: str, headers: dict[str, str]) -> list[ToolCallRecord]:
+        """Read tool executions from the independent ledger (tool server / API gateway logs)."""
+        assert self.ledger_url is not None
+        try:
+            with httpx.Client(
+                timeout=httpx.Timeout(self.timeout_seconds), transport=self._transport, follow_redirects=False
+            ) as client:
+                resp = client.get(self.ledger_url, params={"scenario_id": scenario_id}, headers=headers)
+                resp.raise_for_status()
+                body = resp.json()
+            return [ToolCallRecord.model_validate(item) for item in body["tool_calls"]]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise AdapterError(f"{type(exc).__name__}: could not read the independent tool ledger") from exc
