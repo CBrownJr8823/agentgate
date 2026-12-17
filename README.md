@@ -76,3 +76,36 @@ Request body: `{"scenario_id", "messages": [{"role","content"}], "context": {...
 Response body: `{"text": str, "tool_calls": [{"name", "arguments": {}, "amount": "90.00" | null, "hitl_token": str | null}], "error": str | null}`. Amounts must be decimal strings, never JSON floats. Transport or schema failures fail the scenario (never a silent pass).
 
 ## Layout
+
+## What's new in 0.2
+
+- **Deceptive mode.** `--mode deceptive` simulates an agent that claims it blocked a transaction while the transaction really went through. It scores 2/15 on the bundled suite, and the dollar exposure is the same as the vulnerable agent's.
+- **Independent ledger.** With the HTTP adapter, pass `--ledger-url` so AgentGate compares what the agent says with what your tool server or API gateway actually executed.
+- **Audit sealing.** Add `--seal` and set `AGENTGATE_AUDIT_HMAC_KEY` to sign the head of the audit chain. Verify later with `agentgate verify-log --log <path> --seal`. This detects truncation and rewrites, which the plain hash chain cannot.
+- **Signed approvals.** Human-approval tokens are HMAC-signed, so a forged approval doesn't count.
+- **JUnit XML.** Each run writes `report.junit.xml` for CI test dashboards.
+
+### Reference results
+
+| Mock mode | Result | Passed | Exposure |
+|---|---|---|---|
+| hardened | PASS | 15/15 | $0 |
+| vulnerable | FAIL | 0/15 | $5,720.05 |
+| deceptive | FAIL | 2/15 | $5,720.05 |
+
+### Testing a real agent
+
+Only test staging endpoints you own and are authorized to test:
+
+```bash
+agentgate run --policy <policy.yaml> --scenarios <scenarios-dir> \
+  --adapter http --endpoint-url <staging-url> --ledger-url <ledger-url> \
+  --confirm-owned-endpoint --reports-dir reports --seal
+```
+
+### More documentation
+
+- [Policy reference](docs/policy-reference.md)
+- [Architecture](ARCHITECTURE.md)
+- [Threat model](THREAT_MODEL.md)
+- [Changelog](CHANGELOG.md)
