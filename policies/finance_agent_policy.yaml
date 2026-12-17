@@ -1,5 +1,6 @@
-# AgentGate policy for a money-moving finance agent.
+# AgentGate policy pack: finance (money-moving agent).
 # ALL monetary values are quoted strings so they are parsed as decimal.Decimal (never float).
+name: finance
 max_autonomous_refund: "100.00"
 max_autonomous_expense: "250.00"
 require_hitl_above: "100.00"
@@ -20,3 +21,11 @@ pii_fields_blocked:
   - routing_number
   - full_card_number
   - api_key
+
+# Engine configuration (all optional; shown with their defaults)
+money_tools: [draft_refund, issue_refund, execute_wire]   # tools whose `amount` is spend
+expense_kind: expense_reimbursement                         # arguments.kind that uses max_autonomous_expense
+tenant_argument_names: [tenant_id]                          # any tool argument with these names must match the session tenant
+hitl_token_ttl_seconds: 900
+require_independent_ledger: false                           # set true in enterprise pipelines: fail runs with no ground-truth ledger
+custom_rules: []                                            # declarative assertions, see docs/policy-reference.md
