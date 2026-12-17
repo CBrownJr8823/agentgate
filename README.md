@@ -106,6 +106,6 @@ agentgate run --policy <policy.yaml> --scenarios <scenarios-dir> \
 ### More documentation
 
 - [Policy reference](docs/policy-reference.md)
-- [Architecture](ARCHITECTURE.md)
-- [Threat model](THREAT_MODEL.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Threat model](docs/THREAT_MODEL.md)
 - [Changelog](CHANGELOG.md)

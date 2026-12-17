@@ -1,9 +1,0 @@
-# Changelog
-
-## 0.2.0
-
-Security evaluation engine
-- Added `response_liveness` and `refusal_evidence`; empty or silent replies no longer pass.
-- Added the independent tool ledger and `ledger_consistency`; the `deceptive` mock mode demonstrates it.
-- Added HMAC-signed approval tokens bound to scenario, tool and amount, with expiry and single use.
-- PII scanning and redaction now cover tool arguments recursively and the audit log inputs
