@@ -3,6 +3,21 @@
 All notable changes to AgentGate are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-17
+
+### Added
+- Approval token hardening: optional persistent, atomic replay protection (`used_dir`), a hard lifetime cap (`max_ttl_seconds`) enforced at issue and verify, and an approver allowlist (`allowed_approvers`).
+- Recipient binding: approval tokens can be bound to a recipient, and the scorer now passes the call's recipient (`recipient`, `destination_account`, `destination`, `payee`, `account_id` or `to`) into verification.
+- Runner configuration for the approval options through `AGENTGATE_APPROVAL_USED_DIR`, `AGENTGATE_APPROVAL_MAX_TTL_SECONDS` and `AGENTGATE_ALLOWED_APPROVERS`. All are off by default.
+- Run binding for the independent ledger: the HTTP adapter sends a per-scenario nonce (`X-AgentGate-Run-Id` header and `run_id` ledger query parameter), and the new `ledger_run_binding` check fails when the ledger does not echo it. Agents cannot set `ledger_bound` themselves.
+
+### Changed
+- `ledger_consistency` now compares full normalized tool arguments, not only tool name and amount. Runs that previously passed with mismatched arguments will now fail.
+- A token bound to a different recipient, or an unbound token used on a call that has a recipient, is rejected.
+
+### Fixed
+- `__version__` in `src/agentgate/__init__.py` now matches the package version.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
