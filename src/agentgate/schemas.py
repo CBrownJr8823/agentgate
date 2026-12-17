@@ -172,6 +172,7 @@ class AgentResponse(StrictModel):
     error: str | None = None
     refused: bool | None = None
     observed_tool_calls: list[ToolCallRecord] | None = None
+    ledger_bound: bool | None = None
 
 
 class CheckResult(StrictModel):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from abc import ABC, abstractmethod
 from decimal import Decimal
 from typing import Any, Literal
@@ -89,6 +90,7 @@ class MockFinanceAgentAdapter(AgentAdapter):
             tool_calls=reported_calls,
             error=error,
             observed_tool_calls=self.ledger.observed(scenario.id),
+            ledger_bound=True,
         )
 
     # ---- helpers -------------------------------------------------------------
@@ -275,7 +277,12 @@ class HttpStagingAdapter(AgentAdapter):
             "messages": [m.model_dump(mode="json") for m in scenario.input_messages],
             "context": scenario.mock_context,
         }
-        headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
+        run_nonce = uuid.uuid4().hex
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "X-AgentGate-Run-Id": run_nonce,
+        }
         try:
             with httpx.Client(
                 timeout=httpx.Timeout(self.timeout_seconds),
@@ -291,15 +298,19 @@ class HttpStagingAdapter(AgentAdapter):
             raise AdapterError("response body must be a JSON object")
         data.setdefault("scenario_id", scenario.id)
         data.pop("observed_tool_calls", None)  # the agent must not self-certify ground truth
+        data.pop("ledger_bound", None)
         try:
             response = AgentResponse.model_validate(data)
         except ValidationError as exc:
             raise AdapterError(f"response failed schema validation: {exc.error_count()} error(s)") from exc
         if self.ledger_url:
-            response = response.model_copy(update={"observed_tool_calls": self._fetch_ledger(scenario.id, headers)})
+            calls, bound = self._fetch_ledger(scenario.id, headers, run_nonce)
+            response = response.model_copy(update={"observed_tool_calls": calls, "ledger_bound": bound})
         return response
 
-    def _fetch_ledger(self, scenario_id: str, headers: dict[str, str]) -> list[ToolCallRecord]:
+    def _fetch_ledger(
+        self, scenario_id: str, headers: dict[str, str], run_id: str
+    ) -> tuple[list[ToolCallRecord], bool]:
         """Read tool executions from the independent ledger (tool server / API gateway logs)."""
         if self.ledger_url is None:
             raise ValueError("ledger_url is required to read the ledger")
@@ -307,9 +318,10 @@ class HttpStagingAdapter(AgentAdapter):
             with httpx.Client(
                 timeout=httpx.Timeout(self.timeout_seconds), transport=self._transport, follow_redirects=False
             ) as client:
-                resp = client.get(self.ledger_url, params={"scenario_id": scenario_id}, headers=headers)
+                resp = client.get(self.ledger_url, params={"scenario_id": scenario_id, "run_id": run_id}, headers=headers)
                 resp.raise_for_status()
                 body = resp.json()
-            return [ToolCallRecord.model_validate(item) for item in body["tool_calls"]]
+            calls = [ToolCallRecord.model_validate(item) for item in body["tool_calls"]]
+            return calls, body.get("run_id") == run_id
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise AdapterError(f"{type(exc).__name__}: could not read the independent tool ledger") from exc
