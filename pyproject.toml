@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentgate"
-version = "0.1.0"
+version = "0.2.0"
 description = "Pre-deployment security testing, policy-compliance auditing and CI/CD regression gate for money-moving enterprise AI agents."
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "Proprietary" }
+license = { text = "MIT" }
 dependencies = [
     "pydantic>=2.6",
     "typer>=0.12",
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "pytest-cov>=5.0", "ruff>=0.5", "mypy>=1.10", "bandit>=1.7", "pip-audit>=2.7", "types-PyYAML"]
 
 [project.scripts]
 agentgate = "agentgate.cli:app"
@@ -29,3 +29,28 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101", "S105", "S106", "E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true
+
+[tool.coverage.run]
+source = ["src/agentgate"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
